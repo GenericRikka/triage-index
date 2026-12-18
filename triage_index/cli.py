@@ -12,6 +12,7 @@ from .correlate import correlate
 from .db import Index
 from .http import ApiError, Client
 from .model import INTERNAL_STATUSES, Item, PLATFORMS, utcnow
+from .reference_sync import plan_targets, fetch_targets
 from .sources import GITHUB_REPOS, bugzilla_items, differential_items, github_items
 
 def positive_int(value):
@@ -83,7 +84,9 @@ def parse(argv=None):
     sel.add_argument("--all",action="store_true",help="all three platforms (default)")
     sel.add_argument("--platform",choices=PLATFORMS)
     s.add_argument("--repo",choices=GITHUB_REPOS,action="append",help="GitHub repository (repeatable; defaults to all three)")
-    s.add_argument("--limit",type=positive_int,default=100,help="maximum records inspected per source scope (default 100)")
+    s.add_argument("--limit",type=positive_int,default=100,help="maximum records per source scope, or distinct missing targets with --references (default 100)")
+    s.add_argument("--references",action="store_true",help="look up exact unresolved upstream targets instead of recent submissions")
+    s.add_argument("--dry-run",action="store_true",help="preview selected targets for --references without network requests")
     dates = s.add_mutually_exclusive_group()
     dates.add_argument("--since",type=date_value,help="modified since date/time, UTC by default (default: last 30 days)")
     dates.add_argument("--all-history",action="store_true",help="remove date cutoff; record limit still applies")
@@ -134,6 +137,12 @@ def sync(db,args):
         raise ValueError("--repo is relevant only to GitHub")
     if args.bugzilla_comments and args.platform not in (None,"bugzilla"):
         raise ValueError("--bugzilla-comments is relevant only to Bugzilla")
+    if args.references:
+        if args.since or args.all_history:
+            raise ValueError("Date filters do not apply to exact reference lookup")
+        return sync_references(db,args)
+    if args.dry_run:
+        raise ValueError("--dry-run requires --references")
     client = Client(delay=args.delay)
     requested = (args.platform,) if args.platform else PLATFORMS
     jobs = []
@@ -166,6 +175,34 @@ def sync(db,args):
     counts=correlate(db)
     print(f"Correlation: {counts['references']} references, {counts['relationships']} relationships (including unreviewed candidates)")
     return 1 if failed else 0
+
+def sync_references(db,args):
+    plan = plan_targets(db,args.limit,args.platform,args.repo)
+    selected = plan["selected"]
+    print(f"Reference targets: {plan['unique']} distinct unresolved, {plan['eligible']} eligible, "
+          f"{plan['unsupported']} unsupported, {plan['cooldown']} on cooldown; selected {len(selected)}")
+    if args.dry_run:
+        table(selected,[("target_platform","Platform"),("target_scope","Scope"),
+                        ("target_platform_id","Upstream ID"),("incoming","Incoming refs")])
+        print("Dry run: no upstream requests or lookup attempts recorded.")
+        return 0
+    if not selected:
+        print("No eligible missing targets to fetch.")
+        return 0
+    tokens = {
+        "bugzilla": os.environ.get("TRIAGE_BUGZILLA_API_KEY"),
+        "differential": os.environ.get("TRIAGE_DIFFERENTIAL_TOKEN"),
+        "github": os.environ.get("TRIAGE_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN"),
+    }
+    totals=fetch_targets(db,Client(delay=args.delay),selected,tokens,args.bugzilla_comments,
+                        progress=lambda msg: print(safe(msg),flush=True),
+                        error=lambda msg: print(safe(msg),file=sys.stderr))
+    counts=correlate(db)
+    print(f"Reference sync: {totals['attempted']} targets attempted, {totals['retrieved']} retrieved, "
+          f"{totals['unavailable']} unavailable, {totals['errors']} errors, {totals['skipped']} skipped")
+    print(f"Correlation: {counts['references']} references, {counts['relationships']} relationships (including unreviewed candidates)")
+    return 1 if totals["errors"] else 0
+
 
 def demo(db):
     if db.items(limit=1):
@@ -237,7 +274,7 @@ def main(argv=None):
                 if args.unresolved: rows=[r for r in rows if r["target_id"] is None]
                 if args.json: json_print(rows)
                 else: table(rows,[("source_id","From"),("target_platform","Platform"),("target_scope","Scope"),
-                                  ("target_platform_id","Upstream ID"),("target_id","Target ID"),("relationship_type","Type"),("evidence","Evidence")])
+                                  ("target_platform_id","Upstream ID"),("target_id","Target ID"),("relationship_type","Type"),("lookup_result","Lookup"),("evidence","Evidence")])
             elif command=="assign":
                 db.update_local(args.id,internal_assignee=args.assignee)
                 print(f"Updated local assignee for item {args.id}")
@@ -265,7 +302,8 @@ def main(argv=None):
                 else:
                     print(f"Indexed records: {stats['items']}")
                     print(f"Unresolved references: {stats['unresolved_references']}")
-                    for key in ("upstream_status","internal_status","relationships","last_sync"):
+                    print(f"Distinct unresolved targets: {stats['unresolved_targets']}")
+                    for key in ("upstream_status","internal_status","relationships","reference_fetches","last_sync"):
                         print(f"\n{key.replace('_',' ').capitalize()}:")
                         rows=stats[key]
                         if rows:

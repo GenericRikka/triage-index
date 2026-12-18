@@ -7,7 +7,9 @@ import urllib.parse
 import urllib.request
 
 class ApiError(RuntimeError):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -30,7 +32,7 @@ class Client:
         if self._last is not None:
             time.sleep(max(0, self.delay - (time.monotonic() - self._last)))
         self._last = time.monotonic()
-        h = {"Accept": "application/json", "User-Agent": "triage-index/0.1 (unofficial FreeBSD triage prototype)"}
+        h = {"Accept": "application/json", "User-Agent": "triage-index/0.2 (unofficial FreeBSD triage prototype)"}
         h.update(headers or {})
         body = None
         if data is not None:
@@ -52,7 +54,7 @@ class Client:
             retry = e.headers.get("Retry-After") if e.headers else None
             if retry and retry.isdecimal():
                 hint += f"; retry after {retry} seconds"
-            raise ApiError(f"{host}: HTTP {e.code}{hint}") from None
+            raise ApiError(f"{host}: HTTP {e.code}{hint}", status=e.code) from None
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             raise ApiError(f"{host}: connection or timeout error") from None
 

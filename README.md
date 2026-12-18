@@ -1,4 +1,4 @@
-# triage-index (0.1.0)
+# triage-index (0.2.0)
 
 An **unofficial, experimental, read-only** unified FreeBSD triage index for
 Bugzilla, Differential (Phabricator/Phorge) and the GitHub pull requests for
@@ -101,6 +101,48 @@ raw database; review and remove now-sensitive data locally if necessary. Local
 notes and assignees are potentially sensitive too. Avoid using tokens with
 broader permissions than needed.
 
+### Reference-driven synchronization (v0.2)
+
+After an initial live synchronization, resolve missing targets directly rather
+than broadening the recent-record window. Preview the selected targets first:
+
+```sh
+./triage-index --db triage.sqlite sync --references --limit 50 --dry-run
+./triage-index --db triage.sqlite sync --references --platform bugzilla --limit 10
+./triage-index --db triage.sqlite sync --references --limit 50
+./triage-index --db triage.sqlite references --unresolved
+./triage-index --db triage.sqlite relationships
+./triage-index --db triage.sqlite stats
+```
+
+- Selects **distinct** missing upstream identities, ordered by the number of
+  distinct indexed records referencing them, with deterministic tie-breaking.
+- `--limit` is a global target budget in reference mode, not a per-source
+  budget. `--platform` and `--repo` can narrow eligible targets. The original
+  date cutoff does not apply to exact-ID fetches; older reports are valuable.
+  Explicit `--since` or `--all-history` with `--references` is rejected.
+- Batches up to 20 IDs per request for Bugzilla and Differential. GitHub
+  retrieves one PR per request, only from the three configured public
+  FreeBSD repositories. Keeps the existing request delay and authentication
+  rules. Optional `--bugzilla-comments` adds per-bug requests.
+- Reuses the existing public-only filters and validates that returned IDs
+  were actually requested. No matching public item does not imply deletion
+  or closure. Unavailable targets are deferred for 24 hours; their latest
+  attempt result is retained in the database.
+- An upstream error stops further requests to that platform for this run;
+  other platforms may still succeed. Correct the error before rerunning.
+  Partial successes are committed batch-by-batch, and the command exits
+  nonzero on any upstream error.
+- Processes only a fixed initial snapshot. Newly extracted references appear
+  after correlation but are **not** followed recursively in the same run.
+  A dry run performs no upstream requests and records no lookup attempts.
+
+Existing v0.1 databases are supported in place. The new `reference_fetches`
+table is created additively without dropping existing records or changing their
+IDs, coordination state or review decisions. Back up your local database
+before upgrading. `references --unresolved --json` includes the latest exact
+lookup result and cooldown timestamp.
+
 ### Triage workflow
 
 ```sh
@@ -150,7 +192,9 @@ this stage. The repository is a PHID until a later repository lookup is added.
 `item_references` holds extracted references even when the target has not been
 indexed. `relationships` connects two indexed stable IDs and stores type,
 confidence/evidence, review decision, active flag and timestamps. `sync_runs`
-records successes and errors. `settings` marks synthetic databases.
+records snapshot successes and errors. `reference_fetches` records the latest
+exact lookup outcome, retry timestamp, and attempt count per distinct target.
+`settings` marks synthetic databases.
 
 A scope is buffered and committed atomically only after the bounded fetch
 completes. Upserts update upstream fields but never local fields. Absence from a
@@ -204,6 +248,7 @@ positives and false negatives.
 - `triage_index/http.py`: conservative JSON transport
 - `triage_index/sources.py`: public upstream adapters
 - `triage_index/correlate.py`: reference extraction and heuristic candidates
+- `triage_index/reference_sync.py`: bounded, deduplicated exact-reference discovery and fetch
 - `triage_index/cli.py`: all CLI operations
 - `tests/`: network-free unit and integration tests
 - `docs/superpowers/`: approved design and implementation plan
@@ -214,9 +259,10 @@ API references:
 - https://reviews.freebsd.org/conduit/method/differential.revision.search/
 - https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
 
-Live API interoperability has **not been verified** against FreeBSD's services
-in this development environment. The included tests use realistic synthetic
-responses, and the CLI demo uses synthetic data. Start with a low record cap,
-inspect the resulting records, and report discrepancies before considering
+The original v0.1 recent-record adapters were verified by the project's
+contributor against all three live platforms on 2026-12-18 (357 indexed records).
+The new v0.2 exact-ID requests and batching have been verified with synthetic
+API responses only; live verification is still pending. Start with a low record
+cap, inspect the resulting records, and report discrepancies before considering
 regular synchronization or deployment. This prototype is not an official
 FreeBSD service.

@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 from pathlib import Path
+from datetime import datetime, timedelta
 from .model import Item, INTERNAL_STATUSES, utcnow
 
 SCHEMA = """
@@ -58,6 +59,17 @@ CREATE TABLE IF NOT EXISTS relationships (
 );
 CREATE INDEX IF NOT EXISTS rel_target_idx ON relationships(target_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reference_fetches (
+ target_platform TEXT NOT NULL,
+ target_scope TEXT NOT NULL,
+ target_platform_id TEXT NOT NULL,
+ result TEXT NOT NULL CHECK(result IN ('ok','unavailable','error')),
+ attempted_at TEXT NOT NULL,
+ retry_after TEXT,
+ attempt_count INTEGER NOT NULL DEFAULT 1,
+ detail TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(target_platform,target_scope,target_platform_id)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
  id INTEGER PRIMARY KEY, platform TEXT NOT NULL, scope TEXT NOT NULL,
  started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
@@ -161,10 +173,52 @@ class Index:
 
     def references(self):
         return [dict(r) for r in self.conn.execute("""
-          SELECT r.*, t.id AS target_id FROM item_references r
+          SELECT r.*, t.id AS target_id, f.result AS lookup_result,
+                 f.attempted_at AS lookup_attempted_at, f.retry_after AS lookup_retry_after
+          FROM item_references r
           LEFT JOIN items t ON t.platform=r.target_platform AND t.scope=r.target_scope
-            AND t.platform_id=r.target_platform_id ORDER BY source_id,target_platform,target_scope,target_platform_id
+            AND t.platform_id=r.target_platform_id
+          LEFT JOIN reference_fetches f ON f.target_platform=r.target_platform
+            AND f.target_scope=r.target_scope AND f.target_platform_id=r.target_platform_id
+          ORDER BY r.source_id,r.target_platform,r.target_scope,r.target_platform_id
         """)]
+
+    def unresolved_targets(self):
+        """One row per unresolved upstream identity, ranked by distinct sources."""
+        return [dict(r) for r in self.conn.execute("""
+          SELECT r.target_platform,r.target_scope,r.target_platform_id,
+                 count(DISTINCT r.source_id) AS incoming,
+                 f.result AS lookup_result, f.retry_after AS lookup_retry_after
+          FROM item_references r
+          LEFT JOIN items t ON t.platform=r.target_platform AND t.scope=r.target_scope
+            AND t.platform_id=r.target_platform_id
+          LEFT JOIN reference_fetches f ON f.target_platform=r.target_platform
+            AND f.target_scope=r.target_scope AND f.target_platform_id=r.target_platform_id
+          WHERE t.id IS NULL
+          GROUP BY r.target_platform,r.target_scope,r.target_platform_id
+          ORDER BY incoming DESC,r.target_platform,r.target_scope,
+                   length(r.target_platform_id),r.target_platform_id
+        """)]
+
+    def reference_fetches(self):
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM reference_fetches ORDER BY target_platform,target_scope,target_platform_id")]
+
+    def log_reference_fetch(self, platform, scope, number, result, detail=""):
+        now = utcnow()
+        retry_after = None
+        if result == "unavailable":
+            retry_after = (datetime.fromisoformat(now.replace("Z","+00:00")) + timedelta(hours=24)).isoformat(
+                timespec="seconds").replace("+00:00","Z")
+        with self.conn:
+            self.conn.execute("""
+                INSERT INTO reference_fetches
+                (target_platform,target_scope,target_platform_id,result,attempted_at,retry_after,detail)
+                VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(target_platform,target_scope,target_platform_id) DO UPDATE SET
+                result=excluded.result,attempted_at=excluded.attempted_at,retry_after=excluded.retry_after,
+                attempt_count=reference_fetches.attempt_count+1,detail=excluded.detail
+            """, (platform,scope,number,result,now,retry_after,detail))
 
     def relationships(self, include_rejected=False, include_inactive=False, duplicates_only=False):
         conditions = []
@@ -206,6 +260,8 @@ class Index:
             "internal_status": query("SELECT internal_status,count(*) AS count FROM items GROUP BY internal_status ORDER BY internal_status"),
             "relationships": query("SELECT relationship_type,verified,count(*) AS count FROM relationships WHERE active=1 GROUP BY relationship_type,verified"),
             "unresolved_references": sum(r["target_id"] is None for r in self.references()),
+            "unresolved_targets": len(self.unresolved_targets()),
+            "reference_fetches": query("SELECT result,count(*) AS count FROM reference_fetches GROUP BY result ORDER BY result"),
             "last_sync": query("""SELECT s.* FROM sync_runs s JOIN
                 (SELECT platform,scope,max(id) AS id FROM sync_runs GROUP BY platform,scope) recent ON s.id=recent.id
                 ORDER BY s.platform,s.scope"""),
