@@ -1,4 +1,5 @@
 import tempfile
+import stat
 import unittest
 from pathlib import Path
 from triage_index.model import Item
@@ -18,6 +19,15 @@ class StorageTest(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         self.temp.cleanup()
+    def test_new_database_private_permissions(self):
+        self.assertEqual(stat.S_IMODE(self.db.path.stat().st_mode), 0o600)
+    def test_malformed_long_reference_does_not_break_correlation(self):
+        a = item("bugzilla", "freebsd", 1, title="Example",
+                 description="PR: " + ("9" * 5000) + "\nDifferential Revision: D123")
+        self.db.upsert([a, item("differential", "freebsd", "123", title="Review")])
+        correlate(self.db)
+        self.assertEqual(len(self.db.references()), 1)
+        self.assertEqual(self.db.references()[0]["target_platform_id"], "123")
     def test_stable_upsert(self):
         first = item("bugzilla", "freebsd", 44)
         self.db.upsert([first])

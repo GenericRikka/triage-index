@@ -19,7 +19,11 @@ def extract(row):
     """Return unique (platform, scope, id, type, evidence) tuples."""
     found = {}
     def add(platform, scope, number, kind, evidence):
-        number = str(int(number))
+        # Treat references as bounded ASCII identifiers, not arbitrary
+        # integers from untrusted upstream text.
+        if not re.fullmatch(r"[0-9]{1,18}", number):
+            return
+        number = number.lstrip("0") or "0"
         target = (platform, scope, number)
         if target != (row["platform"], row["scope"], row["platform_id"]):
             found.setdefault((*target, kind), evidence)
@@ -49,8 +53,6 @@ def tokens(title):
     return set(normalized(title).split()) - STOP
 
 def correlate(db):
-    rows = db.items()
-    by_key = {(r["platform"], r["scope"], r["platform_id"]): r for r in rows}
     explicit_pairs = set()
     candidates = {}
     stamp = utcnow()
@@ -60,6 +62,11 @@ def correlate(db):
             candidates[(a,b,kind)] = (confidence,evidence)
 
     with db.conn:
+        # Keep the read snapshot and regenerated links in one transaction
+        # so a concurrent writer cannot insert records between them.
+        db.conn.execute("BEGIN IMMEDIATE")
+        rows = db.items()
+        by_key = {(r["platform"], r["scope"], r["platform_id"]): r for r in rows}
         db.conn.execute("DELETE FROM item_references")
         for row in rows:
             for platform, scope, number, kind, evidence in extract(row):

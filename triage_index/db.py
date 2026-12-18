@@ -1,5 +1,6 @@
 """SQLite storage and durable local coordination."""
 import json
+import os
 import sqlite3
 from pathlib import Path
 from .model import Item, INTERNAL_STATUSES, utcnow
@@ -79,6 +80,14 @@ ON CONFLICT(platform,scope,platform_id) DO UPDATE SET
 class Index:
     def __init__(self, path):
         self.path = Path(path)
+        # A local triage DB may contain sensitive notes. Do not silently
+        # change ownership/mode of an existing database.
+        try:
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
         self.conn = sqlite3.connect(self.path, timeout=10)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
