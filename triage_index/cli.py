@@ -228,7 +228,10 @@ def main(argv=None):
             elif command in ("relationships","duplicates"):
                 rows=db.relationships(args.include_rejected,args.include_inactive,command=="duplicates")
                 if args.json: json_print(rows)
-                else: table(rows,REL_COLUMNS)
+                else:
+                    display=[dict(row,verified={-1:"rejected",0:"unreviewed",1:"confirmed"}[row["verified"]],
+                                  active="yes" if row["active"] else "no") for row in rows]
+                    table(display,REL_COLUMNS)
             elif command=="references":
                 rows=db.references()
                 if args.unresolved: rows=[r for r in rows if r["target_id"] is None]

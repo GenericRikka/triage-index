@@ -39,6 +39,10 @@ class StorageTest(unittest.TestCase):
         row = self.db.items()[0]
         self.assertEqual((row["id"], row["status"], row["title"]), (n, "Closed", "revised title"))
         self.assertEqual((row["internal_status"], row["internal_assignee"], row["internal_notes"]), ("in-progress", "GenericRikka", "testing"))
+    def test_metadata_refresh_retains_cached_public_comments(self):
+        self.db.upsert([item("bugzilla", "freebsd", 44, description="Public comment")])
+        self.db.upsert([item("bugzilla", "freebsd", 44)])
+        self.assertEqual(self.db.items()[0]["description"], "Public comment")
     def test_repository_scope(self):
         self.db.upsert([item("github", "freebsd/freebsd-src", 42), item("github", "freebsd/freebsd-ports", 42)])
         self.assertEqual(len(self.db.items()), 2)
@@ -128,6 +132,19 @@ class SourceTest(unittest.TestCase):
         rows = list(bugzilla_items(c, None, 102, None, False))
         self.assertEqual(len(rows), 101)
         self.assertEqual(c.calls[1][1]["offset"], 100)
+    def test_bugzilla_comments_only_public(self):
+        c = FakeClient([({"bugs":[bz(1)]},{}),
+                        ({"bugs":{"1":{"comments":[{"text":"Public description", "is_private":False},
+                        {"text":"Private description", "is_private":True},
+                        {"text":"Unknown visibility"}]}}},{})])
+        rows = list(bugzilla_items(c,None,1,None,True))
+        self.assertEqual(rows[0].description,"Public description")
+    def test_github_since(self):
+        old = gh(2)
+        old["updated_at"] = "2026-11-01T00:00:00Z"
+        c = FakeClient([([gh(1),old],{})])
+        rows = list(github_items(c,"freebsd/freebsd-src",None,10,"2026-12-01T00:00:00Z"))
+        self.assertEqual([x.platform_id for x in rows],["1"])
     def test_conduit_cursor(self):
         c = FakeClient([({"result": {"data": [diff(1)], "cursor": {"after": "next"}}, "error_code": None}, {}),
                         ({"result": {"data": [diff(2)], "cursor": {"after": None}}, "error_code": None}, {})])
