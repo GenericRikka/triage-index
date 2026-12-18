@@ -266,3 +266,6 @@ API responses only; live verification is still pending. Start with a low record
 cap, inspect the resulting records, and report discrepancies before considering
 regular synchronization or deployment. This prototype is not an official
 FreeBSD service.
+Both traditional and AI-assisted contributions are welcome,
+provided contributors take responsibility for the correctness,
+maintainability and testing of their changes.
