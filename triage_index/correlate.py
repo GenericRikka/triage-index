@@ -11,7 +11,7 @@ DIFF_URL = re.compile(r"https?://reviews\.freebsd\.org/D(\d+)\b", re.I)
 GH_URL = re.compile(r"https?://github\.com/(freebsd/[\w.-]+)/pull/(\d+)\b", re.I)
 BZ_METADATA = re.compile(r"(?im)^\s*(?:PR|Bugzilla(?:\s+PR)?)\s*:\s*#?(\d{5,})\b")
 DIFF_METADATA = re.compile(r"(?im)^\s*Differential Revision\s*:\s*D(\d+)\b")
-GH_LOCAL = re.compile(r"(?i)(?:\b(?:fix(?:es|ed)?|closes?|closed|resolves?|resolved|PR|pull request)\s+|(?<![\w/])(?:^|\s))#(\d+)\b")
+GH_LOCAL = re.compile(r"(?i)\b(?:fix(?:es|ed)?|closes?|closed|resolves?|resolved|PR|pull request)\s+#(\d+)\b")
 PORT = re.compile(r"^\s*([a-z0-9][a-z0-9+_.-]*/[a-z0-9][a-z0-9+_.-]*)(?:\s*[:\s])", re.I)
 STOP = {"a", "an", "the", "of", "on", "in", "to", "for", "and", "with", "fix", "update", "add", "remove", "port", "patch", "freebsd"}
 

@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS relationships (
  UNIQUE(source_id, target_id, relationship_type)
 );
 CREATE INDEX IF NOT EXISTS rel_target_idx ON relationships(target_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_runs (
  id INTEGER PRIMARY KEY, platform TEXT NOT NULL, scope TEXT NOT NULL,
  started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
