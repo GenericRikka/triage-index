@@ -1,5 +1,6 @@
 import contextlib
 import io
+import http.client
 import json
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ class CliTest(unittest.TestCase):
             raise ApiError("simulated failure")
         def github(*a):
             yield Item("github",a[1],"2","other","https://example.invalid/3","open")
-        with patch("triage_index.cli.bugzilla_items", broken), patch("triage_index.cli.github_items", github):
+        with patch("triage_index.cli.bugzilla_items", broken), patch("triage_index.cli.github_items", github), patch("triage_index.cli.differential_items", side_effect=ApiError("no test token")):
             code, _, err = self.cli("sync","--all","--repo","freebsd/freebsd-src","--limit","1")
         self.assertEqual(code, 1)
         self.assertIn("simulated failure",err)
@@ -84,4 +85,10 @@ class TransportTest(unittest.TestCase):
         client=Client()
         with patch.object(client.opener, "open", return_value=FakeResponse()):
             with self.assertRaisesRegex(ApiError,"non-JSON"):
+                client.get("https://example.invalid/")
+
+    def test_truncated_response(self):
+        client=Client()
+        with patch.object(client.opener, "open", side_effect=http.client.IncompleteRead(b"partial")):
+            with self.assertRaises(ApiError):
                 client.get("https://example.invalid/")

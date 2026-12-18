@@ -1,5 +1,4 @@
 """Read-only public source adapters. Network access is injected for tests."""
-import json
 from datetime import datetime
 from .http import ApiError
 from .model import Item, epoch
@@ -10,6 +9,8 @@ GITHUB = "https://api.github.com"
 GITHUB_REPOS = ("freebsd/freebsd-src", "freebsd/freebsd-ports", "freebsd/freebsd-doc")
 
 def github_item(data, repo):
+    if ((data.get("base") or {}).get("repo") or {}).get("private") is not False:
+        return None
     state = "merged" if data.get("merged_at") else data["state"]
     return Item("github", repo, str(data["number"]), data["title"], data["html_url"], state,
                 repository=repo, description=data.get("body") or "",
@@ -60,7 +61,9 @@ def github_items(client, repo, token, limit, since):
             seen += 1
             if since and record.get("updated_at") and record["updated_at"] < since:
                 return
-            yield github_item(record, repo)
+            item = github_item(record, repo)
+            if item is not None:
+                yield item
         if not data or seen >= limit:
             break
         link = next((v for k, v in response_headers.items() if k.lower() == "link"), "")
@@ -73,8 +76,6 @@ def github_items(client, repo, token, limit, since):
 def bugzilla_items(client, token, limit, since, comments):
     headers = {"X-BUGZILLA-API-KEY": token} if token else {}
     fields = "id,summary,status,product,component,groups,assigned_to,creation_time,last_change_time,see_also,url,dupe_of,resolution"
-    if comments:
-        headers = dict(headers)
     seen = 0
     while seen < limit:
         size = min(100, limit - seen)
@@ -111,14 +112,15 @@ def differential_items(client, token, limit, since):
     if not token:
         raise ApiError("Differential requires TRIAGE_DIFFERENTIAL_TOKEN (Conduit API token)")
     after, seen, cursors = None, 0, set()
+    size = min(100, limit)
     while seen < limit:
-        params = {"__conduit__": {"token": token}, "queryKey": "all", "order": "updated", "limit": min(100, limit - seen)}
+        params = {"api.token": token, "queryKey": "all", "order": "updated", "limit": size}
         if since:
-            params["constraints"] = {"modifiedStart": int(datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp())}
+            params["constraints[modifiedStart]"] = int(datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp())
         if after is not None:
             params["after"] = after
         response, _ = client.post(f"{DIFFERENTIAL}/api/differential.revision.search",
-                                  {"params": json.dumps(params), "output": "json"})
+                                  params)
         if not isinstance(response, dict) or response.get("error_code") or not isinstance(response.get("result"), dict):
             raise ApiError("Differential: Conduit request failed; check token and endpoint")
         result = response["result"]

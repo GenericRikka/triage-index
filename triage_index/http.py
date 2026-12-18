@@ -1,5 +1,6 @@
 """Conservative HTTPS JSON transport. No retries or access-control workarounds."""
 import json
+import http.client
 import time
 import urllib.error
 import urllib.parse
@@ -52,7 +53,7 @@ class Client:
             if retry and retry.isdecimal():
                 hint += f"; retry after {retry} seconds"
             raise ApiError(f"{host}: HTTP {e.code}{hint}") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             raise ApiError(f"{host}: connection or timeout error") from None
 
     def get(self, url, params=None, headers=None):

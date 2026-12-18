@@ -82,7 +82,7 @@ class FakeClient:
 
 def gh(n=2, merged=False):
     return {"number": n, "title": "test PR", "html_url": f"https://github.com/freebsd/freebsd-src/pull/{n}", "state": "closed" if merged else "open",
-            "merged_at": "2026-12-17T01:00:00Z" if merged else None, "updated_at": "2026-12-18T00:00:00Z", "body": "PR: 123456"}
+            "base": {"repo": {"private": False}}, "merged_at": "2026-12-17T01:00:00Z" if merged else None, "updated_at": "2026-12-18T00:00:00Z", "body": "PR: 123456"}
 def bz(n=3, groups=None):
     return {"id": n, "summary": "test bug", "status": "In Progress", "groups": groups or [], "product": "Ports & Packages", "last_change_time": "2026-12-18T00:00:00Z"}
 def diff(n=4, public=True):
@@ -96,11 +96,23 @@ class SourceTest(unittest.TestCase):
     def test_private_excluded(self):
         self.assertIsNone(bugzilla_item(bz(groups=["private"])))
         self.assertIsNone(differential_item(diff(public=False)))
+        private = gh()
+        private["base"]["repo"]["private"] = True
+        self.assertIsNone(github_item(private, "freebsd/freebsd-src"))
+        private.pop("base")
+        self.assertIsNone(github_item(private, "freebsd/freebsd-src"))
     def test_bounded_github(self):
         c = FakeClient([([gh(1), gh(2)], {"Link": '<https://api.github.com/repos/freebsd/freebsd-src/pulls?page=2>; rel="next"'})])
         records = list(github_items(c, "freebsd/freebsd-src", None, 2, None))
         self.assertEqual(len(records), 2)
         self.assertEqual(len(c.calls), 1)
+    def test_github_page_size_stable(self):
+        c = FakeClient([([gh(i) for i in range(1,101)], {"Link": '<https://api.github.com/repos/freebsd/freebsd-src/pulls?page=2>; rel="next"'}),
+                        ([gh(i) for i in range(101,201)], {})])
+        result = list(github_items(c,"freebsd/freebsd-src",None,101,None))
+        self.assertEqual(len(result),101)
+        self.assertEqual(result[-1].platform_id,"101")
+        self.assertEqual(c.calls[1][1]["per_page"],100)
     def test_bugzilla_pagination_and_private(self):
         c = FakeClient([({"bugs": [bz(i) for i in range(1, 101)]}, {}), ({"bugs": [bz(101, ["private"]), bz(102)]}, {})])
         rows = list(bugzilla_items(c, None, 102, None, False))
@@ -111,7 +123,9 @@ class SourceTest(unittest.TestCase):
                         ({"result": {"data": [diff(2)], "cursor": {"after": None}}, "error_code": None}, {})])
         rows = list(differential_items(c, "fake", 3, None))
         self.assertEqual(len(rows), 2)
-        self.assertIn("next", str(c.calls[1][1]))
+        self.assertEqual(c.calls[1][1]["after"], "next")
+        self.assertEqual(c.calls[0][1]["api.token"], "fake")
+        self.assertEqual(c.calls[1][1]["limit"], c.calls[0][1]["limit"])
     def test_missing_conduit_token(self):
         with self.assertRaises(ApiError):
             list(differential_items(FakeClient([]), None, 10, None))
