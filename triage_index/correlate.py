@@ -40,8 +40,9 @@ def extract(row):
     if row["platform"] == "github":
         # GitHub shorthand applies only to the same repository;
         # never treat a bare #n as a Bugzilla ID.
-        for m in GH_LOCAL.finditer(row["description"]):
-            add("github", row["scope"], m[1], "cross-link", m[0][:300].strip())
+        for text in (row["description"], row["title"]):
+            for m in GH_LOCAL.finditer(text):
+                add("github", row["scope"], m[1], "cross-link", m[0][:300].strip())
     if row["platform"] == "bugzilla" and row["declared_duplicate"]:
         add("bugzilla", "freebsd", row["declared_duplicate"], "duplicate", "Bugzilla dupe_of field")
     return [(*key, evidence) for key, evidence in found.items()]
