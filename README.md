@@ -224,7 +224,8 @@ The statistics represent only indexed records, **not** official project totals.
 
 1. Recognize fully qualified FreeBSD Bugzilla, Differential and GitHub PR URLs,
    FreeBSD-style `PR: 123456` and `Differential Revision: D12345` metadata, and
-   explicit same-repository GitHub references (e.g. `Fixes #42`).
+   explicit same-repository GitHub references in descriptions and titles
+   (e.g. `Fixes #42`).
 2. Preserve native Bugzilla `dupe_of` as a declared duplicate relationship.
 3. Suggest a potential duplicate across platforms for an exact normalized
    non-generic title or similar title tokens with the same leading ports path.

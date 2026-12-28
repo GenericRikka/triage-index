@@ -2,6 +2,8 @@ import contextlib
 import io
 import http.client
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +57,40 @@ class CliTest(unittest.TestCase):
         with Index(self.path) as db:
             self.assertEqual({(r["platform"],r["platform_id"]) for r in db.items()}, {("bugzilla","1"),("github","2")})
             self.assertGreaterEqual(len(db.stats()["last_sync"]),2)
+
+    def test_github_title_shorthand_resolves_only_in_same_repository(self):
+        scope = "freebsd/freebsd-src"
+        with Index(self.path) as db:
+            db.upsert([
+                Item("github", scope, "1", "Fixes #42", "https://example.invalid/1", "open"),
+                Item("github", scope, "2", "PR #42", "https://example.invalid/2", "open",
+                     description="Fixes #42"),
+                Item("github", scope, "3", "Bare #42", "https://example.invalid/3", "open"),
+                Item("github", scope, "4", "Fixes #4", "https://example.invalid/4", "open"),
+                Item("github", scope, "42", "Target", "https://example.invalid/42", "open"),
+                Item("github", "freebsd/freebsd-ports", "42", "Other", "https://example.invalid/other", "open"),
+                Item("bugzilla", "freebsd", "42", "PR #42", "https://example.invalid/bug", "open"),
+            ])
+            ids = {(r["platform"], r["scope"], r["platform_id"]): r["id"] for r in db.items()}
+        root = Path(__file__).resolve().parents[1]
+        def command(*args):
+            result = subprocess.run([sys.executable, str(root / "triage-index"),
+                                     "--db", str(self.path), *args],
+                                    capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+        command("correlate")
+        refs = command("references", "--json")
+        target = ids[("github", scope, "42")]
+        self.assertEqual({(r["source_id"], r["target_id"]) for r in refs},
+                         {(ids[("github", scope, "1")], target),
+                          (ids[("github", scope, "2")], target)})
+        self.assertEqual(len(refs), 2)
+        self.assertEqual({r["evidence"] for r in refs}, {"Fixes #42"})
+        relationships = command("relationships", "--json")
+        links = {(r["source_id"], r["target_id"]) for r in relationships
+                 if r["relationship_type"] == "cross-link"}
+        self.assertEqual(links, {(ids[("github", scope, "1")], target),
+                                 (ids[("github", scope, "2")], target)})
 
     def test_missing_database_does_not_create(self):
         self.assertEqual(self.cli("status","1","done")[0],1)
